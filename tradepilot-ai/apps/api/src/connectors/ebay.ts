@@ -39,7 +39,8 @@ async function config(): Promise<EbayConfig> {
   const values: EbayConfig = {
     clientId: await getIntegrationValue("EBAY_CLIENT_ID", env.ebayClientId),
     clientSecret: await getIntegrationValue("EBAY_CLIENT_SECRET", env.ebayClientSecret),
-    refreshToken: await getIntegrationValue("EBAY_REFRESH_TOKEN", env.ebayRefreshToken),
+    // OAuth callback persists this token under the lowercase key. Read that exact key first.
+    refreshToken: await getIntegrationValue("ebay_refresh_token", await getIntegrationValue("EBAY_REFRESH_TOKEN", env.ebayRefreshToken)),
     merchantLocationKey: await getIntegrationValue("EBAY_MERCHANT_LOCATION_KEY", env.ebayMerchantLocationKey),
     categoryId: await getIntegrationValue("EBAY_CATEGORY_ID", env.ebayCategoryId),
     paymentPolicyId: await getIntegrationValue("EBAY_PAYMENT_POLICY_ID", env.ebayPaymentPolicyId),
@@ -101,13 +102,25 @@ async function ebay<T = Record<string, unknown>>(path: string, init: RequestInit
 }
 
 export async function ebayConnectorStatus() {
-  const cfg = await config().catch(() => null);
-  const missing = cfg ? [] : REQUIRED_KEYS.map(([, label]) => label);
+  const values: EbayConfig = {
+    clientId: await getIntegrationValue("EBAY_CLIENT_ID", env.ebayClientId),
+    clientSecret: await getIntegrationValue("EBAY_CLIENT_SECRET", env.ebayClientSecret),
+    refreshToken: await getIntegrationValue("ebay_refresh_token", await getIntegrationValue("EBAY_REFRESH_TOKEN", env.ebayRefreshToken)),
+    merchantLocationKey: await getIntegrationValue("EBAY_MERCHANT_LOCATION_KEY", env.ebayMerchantLocationKey),
+    categoryId: await getIntegrationValue("EBAY_CATEGORY_ID", env.ebayCategoryId),
+    paymentPolicyId: await getIntegrationValue("EBAY_PAYMENT_POLICY_ID", env.ebayPaymentPolicyId),
+    fulfillmentPolicyId: await getIntegrationValue("EBAY_FULFILLMENT_POLICY_ID", env.ebayFulfillmentPolicyId),
+    returnPolicyId: await getIntegrationValue("EBAY_RETURN_POLICY_ID", env.ebayReturnPolicyId),
+    marketplaceId: await getIntegrationValue("EBAY_MARKETPLACE_ID", env.ebayMarketplaceId)
+  };
+  const missing = REQUIRED_KEYS.filter(([key]) => !values[key]).map(([, label]) => label);
+  const connected = Boolean(values.refreshToken);
   return {
-    configured: Boolean(cfg?.clientId && cfg?.clientSecret && cfg?.refreshToken),
-    listingReady: Boolean(cfg),
+    configured: Boolean(values.clientId && values.clientSecret && connected),
+    connected,
+    listingReady: missing.length === 0,
     environment: env.ebaySandbox ? "sandbox" : "production",
-    marketplaceId: cfg?.marketplaceId || env.ebayMarketplaceId,
+    marketplaceId: values.marketplaceId,
     missing
   };
 }

@@ -182,7 +182,7 @@ async function publishApprovedToConnectedMarketplace(): Promise<PublishResult> {
         return { published, skipped: 0, errors };
     }
     if (wooConfigured()) return autoPublishApproved({ minNetProfit: currentConfig.minNetProfit, minRoiPercent: currentConfig.minRoiPercent });
-    return { published: 0, skipped: 0, errors: ["No fully configured selling channel. Connect eBay or WooCommerce to publish listings."] };
+    return { published: 0, skipped: 0, errors: [ebay.connected ? `eBay seller is connected, but listing setup is incomplete. Configure: ${ebay.missing.join(", ")}.` : "No fully configured selling channel. Connect eBay or WooCommerce to publish listings."] };
 }
 
 export async function runAutonomousCycle(overrideKeywords?: string[]) {
