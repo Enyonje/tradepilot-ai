@@ -1,6 +1,7 @@
 import { env } from "../config/env.js";
 import { prisma } from "../db/client.js";
-import { getIntegrationValue } from "../services/secrets.js";
+import { getIntegrationValue, saveIntegrationValues } from "../services/secrets.js";
+import { getEbayAccessToken } from "./ebay-oauth.js";
 
 const API = env.ebaySandbox ? "https://api.sandbox.ebay.com" : "https://api.ebay.com";
 const OAUTH = `${API}/identity/v1/oauth2/token`;
@@ -27,7 +28,6 @@ const REQUIRED_KEYS: Array<[keyof EbayConfig, string]> = [
   ["clientSecret", "EBAY_CLIENT_SECRET"],
   ["refreshToken", "EBAY_REFRESH_TOKEN"],
   ["merchantLocationKey", "EBAY_MERCHANT_LOCATION_KEY"],
-  ["categoryId", "EBAY_CATEGORY_ID"],
   ["paymentPolicyId", "EBAY_PAYMENT_POLICY_ID"],
   ["fulfillmentPolicyId", "EBAY_FULFILLMENT_POLICY_ID"],
   ["returnPolicyId", "EBAY_RETURN_POLICY_ID"]
@@ -39,8 +39,7 @@ async function config(): Promise<EbayConfig> {
   const values: EbayConfig = {
     clientId: await getIntegrationValue("EBAY_CLIENT_ID", env.ebayClientId),
     clientSecret: await getIntegrationValue("EBAY_CLIENT_SECRET", env.ebayClientSecret),
-    // OAuth callback persists this token under the lowercase key. Read that exact key first.
-    refreshToken: await getIntegrationValue("ebay_refresh_token", await getIntegrationValue("EBAY_REFRESH_TOKEN", env.ebayRefreshToken)),
+    refreshToken: await getIntegrationValue("EBAY_REFRESH_TOKEN", await getIntegrationValue("ebay_refresh_token", env.ebayRefreshToken)),
     merchantLocationKey: await getIntegrationValue("EBAY_MERCHANT_LOCATION_KEY", env.ebayMerchantLocationKey),
     categoryId: await getIntegrationValue("EBAY_CATEGORY_ID", env.ebayCategoryId),
     paymentPolicyId: await getIntegrationValue("EBAY_PAYMENT_POLICY_ID", env.ebayPaymentPolicyId),
@@ -101,26 +100,66 @@ async function ebay<T = Record<string, unknown>>(path: string, init: RequestInit
   return data as T;
 }
 
-export async function ebayConnectorStatus() {
-  const values: EbayConfig = {
-    clientId: await getIntegrationValue("EBAY_CLIENT_ID", env.ebayClientId),
-    clientSecret: await getIntegrationValue("EBAY_CLIENT_SECRET", env.ebayClientSecret),
-    refreshToken: await getIntegrationValue("ebay_refresh_token", await getIntegrationValue("EBAY_REFRESH_TOKEN", env.ebayRefreshToken)),
-    merchantLocationKey: await getIntegrationValue("EBAY_MERCHANT_LOCATION_KEY", env.ebayMerchantLocationKey),
-    categoryId: await getIntegrationValue("EBAY_CATEGORY_ID", env.ebayCategoryId),
-    paymentPolicyId: await getIntegrationValue("EBAY_PAYMENT_POLICY_ID", env.ebayPaymentPolicyId),
-    fulfillmentPolicyId: await getIntegrationValue("EBAY_FULFILLMENT_POLICY_ID", env.ebayFulfillmentPolicyId),
-    returnPolicyId: await getIntegrationValue("EBAY_RETURN_POLICY_ID", env.ebayReturnPolicyId),
-    marketplaceId: await getIntegrationValue("EBAY_MARKETPLACE_ID", env.ebayMarketplaceId)
+/** Discover seller-owned eBay setup and save unambiguous existing defaults.
+ * We never invent a seller address or create shipping/return policies with guessed terms.
+ */
+export async function setupEbaySellerListing() {
+  const token = await getEbayAccessToken();
+  const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json", "Content-Language": "en-US" };
+  const request = async (path: string) => {
+    const response = await fetch(`${API}${path}`, { headers, signal: AbortSignal.timeout(env.connectorTimeoutMs) });
+    const body = await response.json().catch(() => ({})) as any;
+    if (!response.ok) {
+      const detail = Array.isArray(body?.errors) ? body.errors.map((e: any) => e.longMessage || e.message).filter(Boolean).join("; ") : "";
+      throw new Error(detail || body?.message || `eBay setup request failed (${response.status})`);
+    }
+    return body;
   };
-  const missing = REQUIRED_KEYS.filter(([key]) => !values[key]).map(([, label]) => label);
-  const connected = Boolean(values.refreshToken);
+  const marketplaceId = env.ebayMarketplaceId;
+  const [locations, payments, fulfillments, returns] = await Promise.all([
+    request("/sell/inventory/v1/location?limit=100"),
+    request(`/sell/account/v1/payment_policy?marketplace_id=${encodeURIComponent(marketplaceId)}`),
+    request(`/sell/account/v1/fulfillment_policy?marketplace_id=${encodeURIComponent(marketplaceId)}`),
+    request(`/sell/account/v1/return_policy?marketplace_id=${encodeURIComponent(marketplaceId)}`)
+  ]);
+  const first = (items: any[]) => items?.find((x) => x?.default === true) || items?.[0];
+  const locationItems = locations?.locations || [];
+  const payment = first(payments?.paymentPolicies || []);
+  const fulfillment = first(fulfillments?.fulfillmentPolicies || []);
+  const returnPolicy = first(returns?.returnPolicies || []);
+  const location = locationItems[0];
+  const discovered: Record<string, string> = {};
+  if (location?.merchantLocationKey) discovered.EBAY_MERCHANT_LOCATION_KEY = String(location.merchantLocationKey);
+  if (payment?.paymentPolicyId) discovered.EBAY_PAYMENT_POLICY_ID = String(payment.paymentPolicyId);
+  if (fulfillment?.fulfillmentPolicyId) discovered.EBAY_FULFILLMENT_POLICY_ID = String(fulfillment.fulfillmentPolicyId);
+  if (returnPolicy?.returnPolicyId) discovered.EBAY_RETURN_POLICY_ID = String(returnPolicy.returnPolicyId);
+  if (Object.keys(discovered).length) await saveIntegrationValues(discovered);
+  const missing: string[] = [];
+  if (!discovered.EBAY_MERCHANT_LOCATION_KEY && !env.ebayMerchantLocationKey) missing.push("merchant location (requires your ship-from address)");
+  if (!discovered.EBAY_PAYMENT_POLICY_ID && !env.ebayPaymentPolicyId) missing.push("payment policy (create/activate one in eBay Seller Hub)");
+  if (!discovered.EBAY_FULFILLMENT_POLICY_ID && !env.ebayFulfillmentPolicyId) missing.push("fulfillment policy (shipping service and handling time required)");
+  if (!discovered.EBAY_RETURN_POLICY_ID && !env.ebayReturnPolicyId) missing.push("return policy (seller return terms required)");
+  if (!env.ebayCategoryId) missing.push("category will be selected automatically per product");
+  return { success: missing.length === 0, marketplaceId, discovered: Object.keys(discovered), missing, locationCount: locationItems.length, paymentPolicyCount: (payments?.paymentPolicies || []).length, fulfillmentPolicyCount: (fulfillments?.fulfillmentPolicies || []).length, returnPolicyCount: (returns?.returnPolicies || []).length };
+}
+
+async function categoryForProduct(title: string, marketplaceId: string): Promise<string> {
+  const tree = await ebay<{ categoryTreeId?: string }>(`/commerce/taxonomy/v1/get_default_category_tree_id?marketplace_id=${encodeURIComponent(marketplaceId)}`);
+  if (!tree.categoryTreeId) throw new Error("eBay did not return a category tree for this marketplace.");
+  const suggestions = await ebay<{ categorySuggestions?: Array<{ category?: { categoryId?: string } }> }>(`/commerce/taxonomy/v1/category_tree/${encodeURIComponent(tree.categoryTreeId)}/get_category_suggestions?q=${encodeURIComponent(title.slice(0, 100))}`);
+  const categoryId = suggestions.categorySuggestions?.[0]?.category?.categoryId;
+  if (!categoryId) throw new Error(`eBay could not determine a suitable category for: ${title}`);
+  return categoryId;
+}
+
+export async function ebayConnectorStatus() {
+  const cfg = await config().catch(() => null);
+  const missing = cfg ? [] : REQUIRED_KEYS.map(([, label]) => label);
   return {
-    configured: Boolean(values.clientId && values.clientSecret && connected),
-    connected,
-    listingReady: missing.length === 0,
+    configured: Boolean(cfg?.clientId && cfg?.clientSecret && cfg?.refreshToken),
+    listingReady: Boolean(cfg),
     environment: env.ebaySandbox ? "sandbox" : "production",
-    marketplaceId: values.marketplaceId,
+    marketplaceId: cfg?.marketplaceId || env.ebayMarketplaceId,
     missing
   };
 }
@@ -145,6 +184,7 @@ export async function publishOpportunityToEbay(id: string) {
     })
   });
 
+  const categoryId = cfg.categoryId || await categoryForProduct(opportunity.title, cfg.marketplaceId);
   const offer = await ebay<{ offerId?: string }>("/sell/inventory/v1/offer", {
     method: "POST",
     body: JSON.stringify({
@@ -152,7 +192,7 @@ export async function publishOpportunityToEbay(id: string) {
       marketplaceId: cfg.marketplaceId,
       format: "FIXED_PRICE",
       availableQuantity: env.ebayQuantity,
-      categoryId: cfg.categoryId,
+      categoryId,
       merchantLocationKey: cfg.merchantLocationKey,
       listingDescription: description,
       listingDuration: "GTC",

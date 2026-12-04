@@ -161,6 +161,7 @@ export function App() {
     missing?: string[];
   } | null>(null);
   const [ebayBusy, setEbayBusy] = useState(false);
+  const [ebaySetup, setEbaySetup] = useState<any>(null);
   const [probeBusy, setProbeBusy] = useState(false);
 
   // Profit calculator state
@@ -1344,10 +1345,12 @@ export function App() {
                 <span className={ebayConnection?.connected ? "provider-state on" : "provider-state"}><i />{ebayConnection?.connected ? "Connected" : "Not connected"}</span>
               </div>
               {Array.isArray(ebayConnection?.missing) && ebayConnection.missing.length > 0 && <p>Missing API configuration: <code>{ebayConnection.missing.join(", ")}</code></p>}
-              <div style={{ display: "flex", gap: 12, marginTop: 16 }}>
+              <div style={{ display: "flex", gap: 12, marginTop: 16, flexWrap: "wrap" }}>
                 <button className="primary-button" disabled={ebayBusy || !ebayConnection?.configured || (ebayConnection?.missing?.length ?? 0) > 0} onClick={() => { window.location.href = `${API}/integrations/ebay/connect`; }}> <ShoppingBag size={16} /> Connect eBay seller</button>
+                {ebayConnection?.connected && <button className="primary-button" disabled={ebayBusy} onClick={async () => { setEbayBusy(true); setEbaySetup(null); try { const r = await fetch(`${API}/integrations/ebay/setup`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }); const data = await r.json(); if (!r.ok) throw new Error(data.error || "Automatic eBay setup failed"); setEbaySetup(data); } catch (e) { setEbaySetup({ error: e instanceof Error ? e.message : "Automatic setup failed" }); } finally { setEbayBusy(false); } }}><Sparkles size={16} /> {ebayBusy ? "Checking seller setup…" : "Configure listing setup automatically"}</button>}
                 {ebayConnection?.connected && <button className="secondary-button" disabled={ebayBusy} onClick={async () => { if (!window.confirm("Disconnect the eBay seller account from this TradePilot installation?")) return; setEbayBusy(true); try { const r = await fetch(`${API}/integrations/ebay`, { method: "DELETE" }); if (!r.ok) throw new Error("Could not disconnect eBay"); const status = await fetch(`${API}/integrations/ebay/status`); setEbayConnection(await status.json()); } catch (e) { setStatusMessage(e instanceof Error ? e.message : "Disconnect failed"); } finally { setEbayBusy(false); } }}><XCircle size={16} /> Disconnect</button>}
               </div>
+              {ebaySetup && <div className="notice" style={{ marginTop: 14 }}>{ebaySetup.error ? ebaySetup.error : <><b>{ebaySetup.success ? "eBay listing setup is ready." : "Automatic setup completed with remaining requirements."}</b>{Array.isArray(ebaySetup.discovered) && ebaySetup.discovered.length > 0 && <p>Automatically detected: {ebaySetup.discovered.join(", ")}</p>}{Array.isArray(ebaySetup.missing) && ebaySetup.missing.length > 0 && <ul>{ebaySetup.missing.map((item: string) => <li key={item}>{item}</li>)}</ul>}</>}</div>}
               <small style={{ display: "block", marginTop: 12 }}>Requires EBAY_CLIENT_ID, EBAY_CLIENT_SECRET, EBAY_RUNAME and APP_ENCRYPTION_KEY in the local API environment. eBay developer app keys alone do not authorize a seller account.</small>
             </section>
             <section className="research-panel">

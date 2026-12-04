@@ -18,6 +18,7 @@ import { prisma } from "../db/client.js";
 import { env } from "../config/env.js";
 import { randomBytes } from "node:crypto";
 import { ebayAuthorizationUrl, saveEbayOAuthState, consumeEbayOAuthState, exchangeEbayCode, ebayConnectionStatus, disconnectEbay } from "../connectors/ebay-oauth.js";
+import { setupEbaySellerListing } from "../connectors/ebay.js";
 import { publishOpportunityToWooCommerce, wooListOrders } from "../connectors/woocommerce.js";
 import {
   getFulfillmentState,
@@ -77,6 +78,10 @@ router.get("/integrations", (_req, res) => res.json({ integrations: connectorSta
 
 router.get("/integrations/ebay/status", async (_req, res, next) => {
   try { res.json(await ebayConnectionStatus()); } catch (error) { next(error); }
+});
+
+router.post("/integrations/ebay/setup", async (_req, res, next) => {
+  try { res.json(await setupEbaySellerListing()); } catch (error) { next(error); }
 });
 
 router.get("/integrations/ebay/connect", async (_req, res, next) => {
