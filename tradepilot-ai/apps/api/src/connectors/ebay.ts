@@ -154,9 +154,16 @@ async function categoryForProduct(title: string, marketplaceId: string): Promise
 
 export async function ebayConnectorStatus() {
   const cfg = await config().catch(() => null);
+  // Seller authorization is independent of listing policies/location setup.
+  // Keep this property available to orchestration code even when listing setup is incomplete.
+  const sellerRefreshToken = await getIntegrationValue(
+    "EBAY_REFRESH_TOKEN",
+    await getIntegrationValue("ebay_refresh_token", env.ebayRefreshToken)
+  );
   const missing = cfg ? [] : REQUIRED_KEYS.map(([, label]) => label);
   return {
-    configured: Boolean(cfg?.clientId && cfg?.clientSecret && cfg?.refreshToken),
+    connected: Boolean(sellerRefreshToken),
+    configured: Boolean(cfg?.clientId && cfg?.clientSecret && sellerRefreshToken),
     listingReady: Boolean(cfg),
     environment: env.ebaySandbox ? "sandbox" : "production",
     marketplaceId: cfg?.marketplaceId || env.ebayMarketplaceId,
