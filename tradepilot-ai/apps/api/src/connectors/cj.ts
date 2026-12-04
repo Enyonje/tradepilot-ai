@@ -24,6 +24,8 @@ function throttled<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 function directAccessToken(): string | undefined {
+  // Legacy token support is intentionally secondary. If an API key is configured,
+  // always mint a fresh token from it instead of silently using a stale env token.
   const fromEnv = (env as Record<string, unknown>).cjAccessToken;
   if (typeof fromEnv === "string" && fromEnv.trim()) return fromEnv.trim();
   const fromProcess = process.env.CJ_ACCESS_TOKEN;
@@ -31,15 +33,7 @@ function directAccessToken(): string | undefined {
   return undefined;
 }
 
-async function accessToken(): Promise<string> {
-  const direct = directAccessToken();
-  if (direct) return direct;
-
-  if (!env.cjApiKey) {
-    throw new Error("CJdropshipping is not configured. Set CJ_ACCESS_TOKEN (or CJ_API_KEY) on the server.");
-  }
-  if (tokenCache && tokenCache.expiresAt > Date.now() + 60_000) return tokenCache.value;
-
+async function authenticateWithApiKey(): Promise<string> {
   const result = await throttled(() =>
     connectorFetch<CjEnvelope<CjToken>>(`${CJ_BASE}/authentication/getAccessToken`, {
       method: "POST",
@@ -47,10 +41,30 @@ async function accessToken(): Promise<string> {
       body: JSON.stringify({ apiKey: env.cjApiKey })
     })
   );
-  if (result.result === false || !result.data?.accessToken) throw new Error(result.message || "CJ authentication failed");
-  const expiry = result.data.accessTokenExpiryDate ? Date.parse(result.data.accessTokenExpiryDate) : Date.now() + 6 * 60 * 60 * 1000;
-  tokenCache = { value: result.data.accessToken, expiresAt: Number.isFinite(expiry) ? expiry : Date.now() + 6 * 60 * 60 * 1000 };
+  if (result.result === false || result.success === false || !result.data?.accessToken) {
+    throw new Error(result.message || "CJ API-key authentication failed. Check the CJ_API_KEY configured on the TradePilot API server.");
+  }
+  const expiry = result.data.accessTokenExpiryDate
+    ? Date.parse(result.data.accessTokenExpiryDate)
+    : Date.now() + 6 * 60 * 60 * 1000;
+  tokenCache = {
+    value: result.data.accessToken,
+    expiresAt: Number.isFinite(expiry) ? expiry : Date.now() + 6 * 60 * 60 * 1000
+  };
   return tokenCache.value;
+}
+
+async function accessToken(forceRefresh = false): Promise<string> {
+  // The API key must win over CJ_ACCESS_TOKEN. A stale legacy token was masking
+  // the valid API key and caused CJ to reject every product-search request.
+  if (env.cjApiKey) {
+    if (!forceRefresh && tokenCache && tokenCache.expiresAt > Date.now() + 60_000) return tokenCache.value;
+    return authenticateWithApiKey();
+  }
+
+  const direct = directAccessToken();
+  if (direct) return direct;
+  throw new Error("CJdropshipping is not configured. Add CJ_API_KEY to the TradePilot API server environment, then restart/redeploy the API.");
 }
 
 async function cjRequest<T = any>(
@@ -65,13 +79,24 @@ async function cjRequest<T = any>(
   }
   const headers: Record<string, string> = { "CJ-Access-Token": token };
   if (opts.body !== undefined) headers["Content-Type"] = "application/json";
-  const result = await throttled(() =>
+  let result = await throttled(() =>
     connectorFetch<CjEnvelope<T>>(url.toString(), {
       method,
       headers,
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined
     })
   );
+  if ((result.result === false || result.success === false) && env.cjApiKey && /invalid api key|invalid.*access token|access token.*invalid|token.*expired/i.test(result.message || "")) {
+    tokenCache = undefined;
+    headers["CJ-Access-Token"] = await accessToken(true);
+    result = await throttled(() =>
+      connectorFetch<CjEnvelope<T>>(url.toString(), {
+        method,
+        headers,
+        body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined
+      })
+    );
+  }
   if (result.result === false || result.success === false) throw new Error(result.message || `CJ request failed: ${path}`);
   return result;
 }

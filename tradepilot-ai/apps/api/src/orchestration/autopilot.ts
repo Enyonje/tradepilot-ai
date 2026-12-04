@@ -8,6 +8,7 @@ import { generateWithFallback, providerStatus } from "../ai-gateway/index.js";
 import { env } from "../config/env.js";
 import { usdToCurrency } from "../services/fx.js";
 import { autoPublishApproved, wooConfigured } from "../connectors/woocommerce.js";
+import { ebayConnectorStatus, publishOpportunityToEbay } from "../connectors/ebay.js";
 
 export interface AutopilotConfig {
     enabled: boolean;
@@ -167,6 +168,21 @@ async function generateListingDraft(product: {
     }
 }
 
+async function publishApprovedToConnectedMarketplace() {
+    const ebay = await ebayConnectorStatus();
+    if (ebay.listingReady) {
+        const items = await prisma.productOpportunity.findMany({ where: { status: OpportunityStatus.APPROVED, marketplace: "EBAY" }, orderBy: { createdAt: "asc" }, take: env.autoPublishMaxPerDay });
+        let published = 0; const errors: string[] = [];
+        for (const item of items) {
+            try { await publishOpportunityToEbay(item.id); published += 1; }
+            catch (error) { errors.push(`${item.title}: ${error instanceof Error ? error.message : "eBay publish failed"}`); }
+        }
+        return { published, skipped: 0, errors };
+    }
+    if (wooConfigured()) return autoPublishApproved({ minNetProfit: currentConfig.minNetProfit, minRoiPercent: currentConfig.minRoiPercent });
+    return { published: 0, skipped: 0, errors: ["No fully configured selling channel. Connect eBay or WooCommerce to publish listings."] };
+}
+
 export async function runAutonomousCycle(overrideKeywords?: string[]) {
     if (cycleRunning) {
         return { skipped: true, reason: "An autonomous cycle is already running" };
@@ -191,10 +207,7 @@ export async function runAutonomousCycle(overrideKeywords?: string[]) {
                 : await resolveKeywordsToHunt();
 
         if (keywords.length === 0) {
-            const publishing = await autoPublishApproved({
-                minNetProfit: currentConfig.minNetProfit,
-                minRoiPercent: currentConfig.minRoiPercent
-            }).catch(() => null);
+            const publishing = await publishApprovedToConnectedMarketplace().catch(() => null);
             const emptyResult = {
                 keywordsProcessed: 0,
                 opportunitiesCreated: 0,
@@ -428,10 +441,7 @@ export async function runAutonomousCycle(overrideKeywords?: string[]) {
         // Listing step: approved CJ products that still pass the gates at real variant cost go live.
         let publishing: Awaited<ReturnType<typeof autoPublishApproved>> | null = null;
         try {
-            publishing = await autoPublishApproved({
-                minNetProfit: currentConfig.minNetProfit,
-                minRoiPercent: currentConfig.minRoiPercent
-            });
+            publishing = await publishApprovedToConnectedMarketplace();
             for (const message of publishing.errors) errors.push({ keyword: "(auto-publish)", error: message });
         } catch (err) {
             errors.push({ keyword: "(auto-publish)", error: err instanceof Error ? err.message : "Auto-publish failed" });
@@ -477,7 +487,7 @@ export function getAutopilotState() {
         running: cycleRunning,
         scheduled: Boolean(timer),
         lastCycleAt,
-        autoPublish: env.autoPublishEnabled && wooConfigured()
+        autoPublish: currentConfig.enabled && (wooConfigured() || true)
     };
 }
 

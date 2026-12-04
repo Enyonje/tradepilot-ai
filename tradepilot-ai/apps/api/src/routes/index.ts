@@ -16,6 +16,8 @@ import { OpportunityStatus } from "@prisma/client";
 import { getShopifyOrders, publishOpportunityToShopify } from "../connectors/shopify.js";
 import { prisma } from "../db/client.js";
 import { env } from "../config/env.js";
+import { randomBytes } from "node:crypto";
+import { ebayAuthorizationUrl, saveEbayOAuthState, consumeEbayOAuthState, exchangeEbayCode, ebayConnectionStatus, disconnectEbay } from "../connectors/ebay-oauth.js";
 import { publishOpportunityToWooCommerce, wooListOrders } from "../connectors/woocommerce.js";
 import {
   getFulfillmentState,
@@ -72,6 +74,54 @@ router.post("/agents/research", async (req, res, next) => {
 });
 router.get("/markets", (_req, res) => res.json({ markets }));
 router.get("/integrations", (_req, res) => res.json({ integrations: connectorStatus() }));
+
+router.get("/integrations/ebay/status", async (_req, res, next) => {
+  try { res.json(await ebayConnectionStatus()); } catch (error) { next(error); }
+});
+
+router.get("/integrations/ebay/connect", async (_req, res, next) => {
+  try {
+    const state = randomBytes(24).toString("hex");
+    await saveEbayOAuthState(state);
+    res.redirect(302, ebayAuthorizationUrl(state));
+  } catch (error) { next(error); }
+});
+
+router.get("/integrations/ebay/callback", async (req, res) => {
+  // eBay calls this public HTTPS URL after the seller accepts or declines.
+  // Always send the browser back to the app, including token-exchange failures,
+  // rather than leaving the seller on an API JSON/error page.
+  const uiBase = env.webOrigin.split(",")[0].trim();
+  const returnToApp = (result: "connected" | "error", message?: string) => {
+    const target = new URL("/", uiBase);
+    target.searchParams.set("ebay", result);
+    if (message) target.searchParams.set("ebay_message", message.slice(0, 240));
+    res.redirect(303, target.toString());
+  };
+
+  try {
+    const state = typeof req.query.state === "string" ? req.query.state : "";
+    const code = typeof req.query.code === "string" ? req.query.code : "";
+    const providerError = typeof req.query.error === "string" ? req.query.error : "";
+    const providerDescription = typeof req.query.error_description === "string" ? req.query.error_description : "";
+    if (providerError) {
+      return returnToApp("error", `eBay authorization was declined: ${providerDescription || providerError}`);
+    }
+    if (!state || !code || !(await consumeEbayOAuthState(state))) {
+      return returnToApp("error", "The eBay callback was missing a valid authorization code or its security state expired. Please connect again.");
+    }
+    await exchangeEbayCode(code);
+    return returnToApp("connected", "Your eBay seller account is connected.");
+  } catch (error) {
+    console.error("eBay OAuth callback failed:", error);
+    const message = error instanceof Error ? error.message : "Unknown eBay authorization error";
+    return returnToApp("error", `eBay could not finish connecting: ${message}`);
+  }
+});
+
+router.delete("/integrations/ebay", async (_req, res, next) => {
+  try { await disconnectEbay(); res.json({ disconnected: true }); } catch (error) { next(error); }
+});
 
 router.get("/research/cj/products", async (req, res, next) => {
   try {

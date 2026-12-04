@@ -153,6 +153,14 @@ export function App() {
   const [cjResult, setCjResult] = useState<any>(null);
   const [trendsResult, setTrendsResult] = useState<any>(null);
   const [ebayResult, setEbayResult] = useState<any>(null);
+  // eBay seller OAuth connection state. These declarations are required by the
+  // Settings panel and the initial integration-status refresh below.
+  const [ebayConnection, setEbayConnection] = useState<{
+    configured?: boolean;
+    connected?: boolean;
+    missing?: string[];
+  } | null>(null);
+  const [ebayBusy, setEbayBusy] = useState(false);
   const [probeBusy, setProbeBusy] = useState(false);
 
   // Profit calculator state
@@ -261,6 +269,8 @@ export function App() {
         const d = await intRes.json();
         setIntegrations(Array.isArray(d.integrations) ? d.integrations : Array.isArray(d) ? d : []);
       }
+      const ebayStatusRes = await fetch(`${API}/integrations/ebay/status`);
+      if (ebayStatusRes.ok) setEbayConnection(await ebayStatusRes.json());
       if (autoRes && autoRes.ok) {
         setAutopilot(await autoRes.json());
       }
@@ -270,6 +280,17 @@ export function App() {
   }
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const ebayResult = params.get("ebay");
+    if (ebayResult === "connected") {
+      setStatusMessage("eBay seller authorization completed. TradePilot is refreshing the connection status.");
+    } else if (ebayResult === "error") {
+      setStatusMessage(params.get("ebay_message") || "eBay authorization did not complete. Check the callback URL and API logs, then try again.");
+    }
+    if (ebayResult) {
+      // Remove OAuth result parameters so a browser refresh does not replay the message.
+      window.history.replaceState({}, document.title, `${window.location.pathname}${window.location.hash}`);
+    }
     refreshAll();
   }, []);
 
@@ -1314,6 +1335,21 @@ export function App() {
           )}
 
           {active === "Settings" && (
+            <>
+            <section className="research-panel">
+              <h3>eBay seller connection</h3>
+              <p>Connect the seller account using eBay's authorization page. TradePilot stores the refresh token encrypted and refreshes access tokens automatically.</p>
+              <div className="provider-row">
+                <div className="provider-info"><b>eBay</b><small>{ebayConnection?.connected ? "Seller account authorized" : ebayConnection?.configured ? "Ready to authorize seller account" : "Developer credentials need configuration"}</small></div>
+                <span className={ebayConnection?.connected ? "provider-state on" : "provider-state"}><i />{ebayConnection?.connected ? "Connected" : "Not connected"}</span>
+              </div>
+              {Array.isArray(ebayConnection?.missing) && ebayConnection.missing.length > 0 && <p>Missing API configuration: <code>{ebayConnection.missing.join(", ")}</code></p>}
+              <div style={{ display: "flex", gap: 12, marginTop: 16 }}>
+                <button className="primary-button" disabled={ebayBusy || !ebayConnection?.configured || ebayConnection?.missing?.length > 0} onClick={() => { window.location.href = `${API}/integrations/ebay/connect`; }}> <ShoppingBag size={16} /> Connect eBay seller</button>
+                {ebayConnection?.connected && <button className="secondary-button" disabled={ebayBusy} onClick={async () => { if (!window.confirm("Disconnect the eBay seller account from this TradePilot installation?")) return; setEbayBusy(true); try { const r = await fetch(`${API}/integrations/ebay`, { method: "DELETE" }); if (!r.ok) throw new Error("Could not disconnect eBay"); const status = await fetch(`${API}/integrations/ebay/status`); setEbayConnection(await status.json()); } catch (e) { setStatusMessage(e instanceof Error ? e.message : "Disconnect failed"); } finally { setEbayBusy(false); } }}><XCircle size={16} /> Disconnect</button>}
+              </div>
+              <small style={{ display: "block", marginTop: 12 }}>Requires EBAY_CLIENT_ID, EBAY_CLIENT_SECRET, EBAY_RUNAME and APP_ENCRYPTION_KEY in the local API environment. eBay developer app keys alone do not authorize a seller account.</small>
+            </section>
             <section className="research-panel">
               <h3>Workspace & provider configuration</h3>
               <p>Active API base URL: <code>{API}</code></p>
@@ -1331,6 +1367,7 @@ export function App() {
                 ))}
               </div>
             </section>
+            </>
           )}
 
           <footer>

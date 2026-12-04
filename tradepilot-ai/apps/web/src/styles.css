@@ -19,3 +19,5 @@
 .research-form textarea{resize:vertical;line-height:1.5}
 .research-form .primary-button{justify-content:center;align-self:end;min-height:42px;white-space:nowrap}
 .error-text{color:#ffad9e!important}
+
+.secondary-button{border:1px solid #34464f;background:#152129;color:#c4d1d6;border-radius:7px;padding:10px 14px;font:600 11px 'DM Sans';display:flex;align-items:center;gap:8px;cursor:pointer}.secondary-button:disabled,.primary-button:disabled{opacity:.45;cursor:not-allowed}

@@ -121,7 +121,9 @@ export const env = {
   ebayClientId: (process.env.EBAY_CLIENT_ID || "").trim(),
   ebayClientSecret: (process.env.EBAY_CLIENT_SECRET || "").trim(),
   ebayUserToken: (process.env.EBAY_USER_TOKEN || "").trim(),
-  ebaySandbox: parseBool(process.env.EBAY_SANDBOX, true),
+  ebaySandbox: parseBool(process.env.EBAY_SANDBOX, false),
+  ebayRuName: (process.env.EBAY_RUNAME || "").trim(),
+  appEncryptionKey: (process.env.APP_ENCRYPTION_KEY || "").trim(),
 
   wooCommerceUrl: (process.env.WOOCOMMERCE_URL || "").trim(),
   wooCommerceConsumerKey: (process.env.WOOCOMMERCE_CONSUMER_KEY || "").trim(),
