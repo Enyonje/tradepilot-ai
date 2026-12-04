@@ -5,6 +5,9 @@ import { getEbaySoldComps } from "../connectors/sold-comps.js";
 import { getGoogleTrends } from "../connectors/trends.js";
 import { calculateProfit } from "../services/profit.js";
 import { generateWithFallback, providerStatus } from "../ai-gateway/index.js";
+import { env } from "../config/env.js";
+import { usdToCurrency } from "../services/fx.js";
+import { autoPublishApproved, wooConfigured } from "../connectors/woocommerce.js";
 
 export interface AutopilotConfig {
     enabled: boolean;
@@ -18,7 +21,7 @@ export interface AutopilotConfig {
     targetMarkets: Array<{
         country: string;
         currency: string;
-        marketplace: "EBAY" | "AMAZON" | "SHOPIFY";
+        marketplace: "EBAY" | "AMAZON" | "SHOPIFY" | "WOOCOMMERCE";
         soldMarketplace: "EBAY_US" | "EBAY_GB";
         platformFeePercent: number;
         paymentFeePercent: number;
@@ -26,35 +29,51 @@ export interface AutopilotConfig {
     }>;
 }
 
+const EBAY_MARKETS: AutopilotConfig["targetMarkets"] = [
+    {
+        country: "US",
+        currency: "USD",
+        marketplace: "EBAY",
+        soldMarketplace: "EBAY_US",
+        platformFeePercent: 13.25,
+        paymentFeePercent: 0,
+        paymentFixedFee: 0.3
+    },
+    {
+        country: "GB",
+        currency: "GBP",
+        marketplace: "EBAY",
+        soldMarketplace: "EBAY_GB",
+        platformFeePercent: 12.8,
+        paymentFeePercent: 0,
+        paymentFixedFee: 0.3
+    }
+];
+
+// With a WooCommerce store configured, the store sells in ONE currency (STORE_CURRENCY). Only the
+// market that matches it is evaluated, because that is the only one the store can list and charge in.
+// eBay sold prices remain the price evidence; the store has no marketplace fee, only payment fees.
+function defaultMarkets(): AutopilotConfig["targetMarkets"] {
+    if (!wooConfigured()) return EBAY_MARKETS;
+    return EBAY_MARKETS.filter((m) => m.currency === env.storeCurrency).map((m) => ({
+        ...m,
+        marketplace: "WOOCOMMERCE" as const,
+        platformFeePercent: 0,
+        paymentFeePercent: env.wooPaymentFeePercent,
+        paymentFixedFee: env.wooPaymentFixedFee
+    }));
+}
+
 const DEFAULT_CONFIG: AutopilotConfig = {
     enabled: false,
-    intervalMinutes: 360,
+    intervalMinutes: env.autopilotIntervalMinutes,
     minNetProfit: 8,
     minRoiPercent: 25,
     defaultShippingEstimate: 4.5,
     returnsReservePercent: 5,
     autoPromoteApproved: true,
-    seedKeywords: [],
-    targetMarkets: [
-        {
-            country: "US",
-            currency: "USD",
-            marketplace: "EBAY",
-            soldMarketplace: "EBAY_US",
-            platformFeePercent: 13.25,
-            paymentFeePercent: 0,
-            paymentFixedFee: 0.3
-        },
-        {
-            country: "GB",
-            currency: "GBP",
-            marketplace: "EBAY",
-            soldMarketplace: "EBAY_GB",
-            platformFeePercent: 12.8,
-            paymentFeePercent: 0,
-            paymentFixedFee: 0.3
-        }
-    ]
+    seedKeywords: env.autopilotSeedKeywords,
+    targetMarkets: defaultMarkets()
 };
 
 let currentConfig: AutopilotConfig = { ...DEFAULT_CONFIG };
@@ -91,7 +110,7 @@ function numericPrice(row: Record<string, any>, keys: string[]): number | undefi
             typeof raw === "number"
                 ? raw
                 : typeof raw === "string"
-                    ? Number(raw.replace(/[^0-9.]/g, ""))
+                    ? Number(raw.match(/\d+(?:\.\d+)?/)?.[0] ?? NaN)
                     : NaN;
         if (Number.isFinite(parsed) && parsed > 0) return parsed;
     }
@@ -172,11 +191,16 @@ export async function runAutonomousCycle(overrideKeywords?: string[]) {
                 : await resolveKeywordsToHunt();
 
         if (keywords.length === 0) {
+            const publishing = await autoPublishApproved({
+                minNetProfit: currentConfig.minNetProfit,
+                minRoiPercent: currentConfig.minRoiPercent
+            }).catch(() => null);
             const emptyResult = {
                 keywordsProcessed: 0,
                 opportunitiesCreated: 0,
                 approvedCount: 0,
                 rejectedCount: 0,
+                published: publishing?.published ?? 0,
                 note: "No enabled ProductSource records or seedKeywords configured."
             };
             await prisma.agentRun.update({
@@ -275,6 +299,7 @@ export async function runAutonomousCycle(overrideKeywords?: string[]) {
                 let bestEvaluation: {
                     market: AutopilotConfig["targetMarkets"][number];
                     profit: ReturnType<typeof calculateProfit>;
+                    supplierCost: number;
                     sampleSize: number;
                     platformFees: number;
                     paymentFees: number;
@@ -282,9 +307,14 @@ export async function runAutonomousCycle(overrideKeywords?: string[]) {
                 } | null = null;
 
                 for (const market of currentConfig.targetMarkets) {
-                    if (product.supplierCurrency && product.supplierCurrency !== market.currency) {
+                    // CJ catalogue prices are USD. Convert explicitly; skip markets with no known rate
+                    // instead of treating USD numbers as if they were another currency.
+                    if (product.supplierCurrency && product.supplierCurrency !== "USD") {
                         continue;
                     }
+                    const fxRate = usdToCurrency(market.currency);
+                    if (!fxRate) continue;
+                    const supplierCost = Number((product.supplierPrice! * fxRate).toFixed(2));
                     const comp = marketComps.get(`${market.country}:${market.marketplace}`);
                     if (!comp) continue;
 
@@ -300,7 +330,7 @@ export async function runAutonomousCycle(overrideKeywords?: string[]) {
 
                     const profit = calculateProfit({
                         salePrice: comp.medianPrice,
-                        supplierCost: product.supplierPrice!,
+                        supplierCost,
                         shipping: currentConfig.defaultShippingEstimate,
                         platformFees,
                         paymentFees,
@@ -314,6 +344,7 @@ export async function runAutonomousCycle(overrideKeywords?: string[]) {
                         bestEvaluation = {
                             market,
                             profit,
+                            supplierCost,
                             sampleSize: comp.sampleSize,
                             platformFees,
                             paymentFees,
@@ -365,7 +396,7 @@ export async function runAutonomousCycle(overrideKeywords?: string[]) {
                         targetCountry: bestEvaluation.market.country,
                         currency: bestEvaluation.market.currency,
                         marketplace: bestEvaluation.market.marketplace,
-                        supplierPrice: product.supplierPrice!,
+                        supplierPrice: bestEvaluation.supplierCost,
                         shippingCost: currentConfig.defaultShippingEstimate,
                         platformFees: bestEvaluation.platformFees,
                         paymentFees: bestEvaluation.paymentFees,
@@ -377,6 +408,8 @@ export async function runAutonomousCycle(overrideKeywords?: string[]) {
                             autonomousRunId: run.id,
                             keyword,
                             supplierSourceId: product.sourceId,
+                            cjPid: product.sourceId,
+                            supplierPriceUsd: product.supplierPrice,
                             soldCompsSampleSize: bestEvaluation.sampleSize,
                             calculatedNetProfit: bestEvaluation.profit.netProfit,
                             calculatedRoiPercent: bestEvaluation.profit.roiPercent,
@@ -392,11 +425,25 @@ export async function runAutonomousCycle(overrideKeywords?: string[]) {
             }
         }
 
+        // Listing step: approved CJ products that still pass the gates at real variant cost go live.
+        let publishing: Awaited<ReturnType<typeof autoPublishApproved>> | null = null;
+        try {
+            publishing = await autoPublishApproved({
+                minNetProfit: currentConfig.minNetProfit,
+                minRoiPercent: currentConfig.minRoiPercent
+            });
+            for (const message of publishing.errors) errors.push({ keyword: "(auto-publish)", error: message });
+        } catch (err) {
+            errors.push({ keyword: "(auto-publish)", error: err instanceof Error ? err.message : "Auto-publish failed" });
+        }
+
         const summary = {
             keywordsProcessed: keywords.length,
             opportunitiesCreated,
             approvedCount,
             rejectedCount,
+            published: publishing?.published ?? 0,
+            publishSkipped: publishing?.skipped ?? 0,
             errors
         };
 
@@ -429,7 +476,8 @@ export function getAutopilotState() {
         config: currentConfig,
         running: cycleRunning,
         scheduled: Boolean(timer),
-        lastCycleAt
+        lastCycleAt,
+        autoPublish: env.autoPublishEnabled && wooConfigured()
     };
 }
 

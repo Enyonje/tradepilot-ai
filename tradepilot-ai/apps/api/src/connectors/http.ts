@@ -23,6 +23,13 @@ export function connectorStatus() {
   return [
     { id: "cjdropshipping", name: "CJdropshipping", configured: Boolean(env.cjApiKey), capabilities: ["supplier_catalog", "product_search", "variant_lookup"] },
     { id: "google_trends", name: "Google Trends via SerpApi", configured: Boolean(env.serpApiKey), capabilities: ["trend_interest", "related_queries"] },
-    { id: "ebay_sold", name: "eBay sold comps via Trawl", configured: Boolean(env.trawlApiKey), capabilities: ["completed_sales", "sold_price_evidence"] }
+    { id: "ebay_sold", name: "eBay sold comps via Trawl", configured: Boolean(env.trawlApiKey), capabilities: ["completed_sales", "sold_price_evidence"] },
+    {
+      id: "woocommerce",
+      name: "WooCommerce",
+      configured: Boolean(env.wooCommerceUrl && env.wooCommerceConsumerKey && env.wooCommerceConsumerSecret),
+      capabilities: ["publish_products", "read_orders", "update_orders", "order_notes"]
+    },
+    { id: "cj_fulfillment", name: "CJ order fulfillment", configured: Boolean(env.cjApiKey) && env.autoFulfillEnabled, capabilities: ["create_orders", "freight_quotes", "tracking"] }
   ];
 }

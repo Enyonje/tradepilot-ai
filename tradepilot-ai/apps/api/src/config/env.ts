@@ -26,6 +26,22 @@ function parsePositiveInt(value: string | undefined, fallback: number): number {
   return Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : fallback;
 }
 
+function parseFloatOr(value: string | undefined, fallback: number): number {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+}
+
+function parseOptionalPositiveFloat(value: string | undefined): number | undefined {
+  const parsed = Number(value);
+  return value && Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+}
+
+function parseList(value: string | undefined): string[] {
+  return (value || "").split(",").map((x) => x.trim()).filter(Boolean);
+}
+
+const storeCurrency = (process.env.STORE_CURRENCY || "USD").trim().toUpperCase();
+
 const databaseUrl = (process.env.DATABASE_URL || "").trim();
 if (!databaseUrl) {
   throw new Error("DATABASE_URL is required in .env");
@@ -51,6 +67,8 @@ export const env = {
   groqModel: (process.env.GROQ_MODEL || "llama-3.3-70b-versatile").trim(),
 
   // Sourcing & market intelligence connectors
+  cjAccessToken: (process.env.CJ_ACCESS_TOKEN || "").trim(),
+  cjEmail: (process.env.CJ_EMAIL || "").trim(),
   cjApiKey: (process.env.CJ_API_KEY || "").trim(),
   serpApiKey: (process.env.SERPAPI_API_KEY || "").trim(),
   trawlApiKey: (process.env.TRAWL_API_KEY || "").trim(),
@@ -72,6 +90,28 @@ export const env = {
   autopilotEnabled: parseBool(process.env.AUTOPILOT_ENABLED, false),
   autopilotIntervalMinutes: parsePositiveInt(process.env.AUTOPILOT_INTERVAL_MINUTES, 360),
   autoPublishEnabled: parseBool(process.env.AUTO_PUBLISH_ENABLED, false),
+  autoPublishMaxPerDay: parsePositiveInt(process.env.AUTO_PUBLISH_MAX_PER_DAY, 5),
+  autopilotSeedKeywords: parseList(process.env.AUTOPILOT_SEED_KEYWORDS),
+
+  // Store currency. CJ catalogue prices are treated as USD. A non-USD store needs an explicit rate.
+  storeCurrency,
+  usdToStoreRate: storeCurrency === "USD" ? 1 : parseOptionalPositiveFloat(process.env.USD_TO_STORE_RATE),
+  wooPaymentFeePercent: parseFloatOr(process.env.WOO_PAYMENT_FEE_PERCENT, 2.9),
+  wooPaymentFixedFee: parseFloatOr(process.env.WOO_PAYMENT_FIXED_FEE, 0.3),
+
+  // Automatic fulfillment guardrails (all amounts in USD)
+  autoFulfillEnabled: parseBool(process.env.AUTO_FULFILL_ENABLED, false),
+  fulfillIntervalMinutes: parsePositiveInt(process.env.FULFILL_INTERVAL_MINUTES, 10),
+  fulfillMaxOrderCostUsd: parseFloatOr(process.env.FULFILL_MAX_ORDER_COST_USD, 50),
+  fulfillDailySpendCapUsd: parseFloatOr(process.env.FULFILL_DAILY_SPEND_CAP_USD, 100),
+  fulfillMinNetProfitUsd: parseFloatOr(process.env.FULFILL_MIN_NET_PROFIT_USD, 1),
+  fulfillReturnsReservePercent: parseFloatOr(process.env.FULFILL_RETURNS_RESERVE_PERCENT, 3),
+  fulfillBlockedPaymentMethods: parseList(process.env.FULFILL_BLOCKED_PAYMENT_METHODS || "cod").map((x) => x.toLowerCase()),
+  cjStartCountryCode: (process.env.CJ_START_COUNTRY_CODE || "CN").trim().toUpperCase(),
+  cjPayType: parsePositiveInt(process.env.CJ_PAY_TYPE, 2),
+
+  // Optional bearer token required on every non-GET API call (recommended once autopilot can spend money)
+  apiAdminToken: (process.env.API_ADMIN_TOKEN || "").trim(),
 
   // Storefronts & marketplaces (Shopify, eBay, WooCommerce, Amazon SP-API, Walmart)
   shopifyStoreDomain: (process.env.SHOPIFY_STORE_DOMAIN || "").trim(),

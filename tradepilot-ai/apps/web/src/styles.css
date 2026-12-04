@@ -12,3 +12,10 @@
 .research-result{margin-top:16px;padding:14px 16px;border-radius:10px;background:rgba(4,13,17,.55);color:#b8cbca;font-size:13px;line-height:1.65}.research-result strong{color:#e4f4ef}.research-result .research-error{color:#ffb5a8}.research-stats{display:flex;flex-wrap:wrap;gap:18px;margin-top:10px}.research-stats span{color:#8fa7a4}.research-stats b{color:#5de0b1}
 @media(max-width:1000px){.research-form{grid-template-columns:repeat(2,minmax(0,1fr))}.research-submit{grid-column:1/-1}}
 @media(max-width:600px){.research-form{grid-template-columns:1fr}}
+/* AI Store Builder */
+.research-form label{display:flex;flex-direction:column;gap:7px;color:#91a5a7;font-size:11px;font-weight:700}
+.research-form input,.research-form select,.research-form textarea{width:100%;min-width:0;padding:11px 12px;color:#e8f3f0;background:#101b20;border:1px solid #293b40;border-radius:9px;font:500 12px 'DM Sans';outline:none}
+.research-form input:focus,.research-form select:focus,.research-form textarea:focus{border-color:#4bc9a2}
+.research-form textarea{resize:vertical;line-height:1.5}
+.research-form .primary-button{justify-content:center;align-self:end;min-height:42px;white-space:nowrap}
+.error-text{color:#ffad9e!important}

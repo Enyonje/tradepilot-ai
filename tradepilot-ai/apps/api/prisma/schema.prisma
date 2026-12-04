@@ -102,3 +102,26 @@ model ProductSource {
 
   @@index([enabled, sourceType])
 }
+
+// One row per store order handed to the supplier. The unique wooOrderId is the idempotency
+// guard: an order can never be sent to CJ twice, even across restarts.
+model FulfillmentOrder {
+  id             String   @id @default(cuid())
+  wooOrderId     Int      @unique
+  status         String
+  cjOrderId      String?
+  cjOrderNumber  String?
+  trackingNumber String?
+  logisticName   String?
+  orderTotal     Float
+  currency       String
+  cjCostUsd      Float?
+  estNetUsd      Float?
+  error          String?
+  details        Json?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([status])
+  @@index([createdAt])
+}

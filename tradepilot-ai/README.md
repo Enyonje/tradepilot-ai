@@ -1,35 +1,62 @@
 # TradePilot AI
 
-Global-first agentic commerce research and operations platform starter.
+TradePilot AI is an independent commerce research and operations application. It has its own React frontend, Express API, PostgreSQL database, Prisma schema, AI gateway and deployment configuration. It has no Nexus Core dependency.
 
-TradePilot is an independent application. It has its own frontend, API, database, AI gateway and deployment configuration. It has no Nexus Core dependency.
+## Current implemented modules
 
-## Current foundation
+- React + Vite + TypeScript dashboard.
+- Express + TypeScript API and PostgreSQL persistence.
+- OpenAI → Gemini → Groq provider fallback.
+- CJdropshipping catalogue search.
+- Google Trends via SerpApi.
+- eBay sold-comps via Trawl (third-party provider, not an official eBay API).
+- Product research orchestration with persisted agent runs.
+- Autonomous scheduled research loop (configuration persisted in PostgreSQL).
+- Profit / ROI / break-even calculator.
+- Supplier records and manual supplier-review flag.
+- Shopify Admin API read-orders connector and DRAFT product creation.
+- Admin-key protection for all write operations.
+- Human approval gate and audit history through agent runs / evidence metadata.
 
-- React + Vite + TypeScript premium commerce dashboard
-- Express + TypeScript API
-- OpenAI → Gemini → Groq provider fallback gateway
-- Provider health and usage metadata endpoints
-- Deterministic profit and ROI calculator
-- Initial agent registry and product opportunity API
-- PostgreSQL / Prisma data model
-- Docker Compose for PostgreSQL and Redis
-- Global-market primitives: ISO currency, country, marketplace and shipping fields
+## Important scope boundaries
 
-This is a working foundation, not a finished commerce business. Marketplace credentials, supplier contracts, tax rules, shipping rates and store permissions must be configured before live commerce actions.
+This release is **not a fully autonomous dropshipping business** and must not be represented as production-certified. It automates research and evaluation only. It does not place supplier orders, charge payment methods, synchronize order webhooks, buy shipping labels, fulfill orders, handle returns/refunds, or operate Amazon/eBay/Walmart/WooCommerce stores.
+
+Shopify integration can create a **DRAFT** product only. It is disabled by default and requires all of:
+1. `SHOPIFY_DRAFT_CREATION_ENABLED=true`,
+2. an opportunity manually moved to `APPROVED`,
+3. a manually reviewed supplier linked to the opportunity,
+4. a configured Shopify store and Admin API token.
+
+The opportunity status is not changed to `LISTED` when a draft is created. A Shopify draft is not a live listing. No autonomous purchasing is implemented.
+
+Supplier `verified` is a manual internal review flag, not third-party identity verification or proof of supplier reliability.
+
+## Research and profit safeguards
+
+- Supplier prices without explicit currency are excluded.
+- Supplier currency must exactly match the target market currency; there is no automatic FX conversion.
+- eBay sold-comps are supported only for US (USD) and UK (GBP).
+- Autopilot only evaluates eBay target markets; it will not use eBay sold prices as Amazon or Shopify sold-price evidence.
+- At least three usable sold-price records and a successful trend connector response are required to create a market comparison.
+- Marketplace fees, payment fees, shipping estimates, tax/duty estimates and fee-source reference must be explicitly configured for each target market. No default global fee schedule is assumed.
+- Fee rates are user-provided and should be verified against the seller's own marketplace account and local tax/customs advice.
+- ROI is net profit divided by total modeled costs, not supplier cost alone.
+- AI output is advisory and cannot approve purchases, publish products, or override evidence gates.
 
 ## Requirements
 
 - Node.js 20+
 - npm 10+
-- Docker Desktop (recommended for PostgreSQL and Redis)
+- Docker Desktop / Docker Engine
 
-## Setup
+## Local setup
 
 ```bash
 cp .env.example .env
+# Set API_ADMIN_KEY to a long random secret.
 docker compose up -d
-npm install
+npm ci
 npm run db:generate
 npm run db:migrate
 npm run dev
@@ -38,75 +65,79 @@ npm run dev
 Frontend: http://localhost:5173  
 API health: http://localhost:4000/api/health
 
-If you are on Windows PowerShell, use `Copy-Item .env.example .env` instead of `cp`.
+On Windows PowerShell, use `Copy-Item .env.example .env`.
 
-## AI failover
+All API requests except `GET /api/health` and CORS preflight require the `x-tradepilot-admin-key` header when `API_ADMIN_KEY` is configured. The dashboard prompts for the key and stores it in `sessionStorage` for the current browser session. In production, the API refuses to start without `API_ADMIN_KEY`. This is a single-operator access gate, **not** multi-user authentication, tenant isolation, or a substitute for a full account system.
 
-Set one or more provider keys in `.env`. The default order is OpenAI, Gemini, then Groq. If a provider is unconfigured, unavailable, rate-limited, or times out, the gateway tries the next configured provider. Authentication and invalid-request errors are treated as permanent for that provider and are logged before trying the next provider. Provider failures are returned in normalized metadata.
+## Environment variables
 
-Never expose provider keys in frontend environment variables. Only `VITE_` variables are bundled into the browser.
+See `.env.example`. Keep every provider/store secret on the backend. Never put secret keys in `VITE_` variables.
 
-## Global commerce design
+Optional connectors:
+- `CJ_API_KEY`
+- `SERPAPI_API_KEY`
+- `TRAWL_API_KEY` and `TRAWL_API_BASE`
+- `SHOPIFY_STORE_DOMAIN` and `SHOPIFY_ADMIN_TOKEN`
 
-Product and opportunity records include target country, currency, marketplace and estimated landed cost. Do not assume one fee schedule or tax rate works globally. Before live listings or purchases, implement country- and marketplace-specific fee, tax, customs, shipping and consumer-protection rules.
+AI provider keys:
+- `OPENAI_API_KEY`
+- `GEMINI_API_KEY`
+- `GROQ_API_KEY`
 
 ## API routes
 
-- `GET /api/health`
+- `GET /api/health` (public health probe; all other API routes require the admin key)\n- `GET /api/audit`
 - `GET /api/ai/providers`
 - `POST /api/ai/chat`
-- `POST /api/profit/calculate`
 - `GET /api/agents`
-- `POST /api/agents/research` — coordinates CJ supplier catalogue, Google Trends and sold-comps research, persists an AgentRun, and only saves product opportunities when supplier and sold-price evidence are both available.
-- `GET /api/agents/runs?limit=30` — recent orchestration run history.
+- `GET /api/agents/runs`
+- `POST /api/agents/research`
 - `GET /api/markets`
-- `GET /api/opportunities?country=US&status=DISCOVERED`
-- `POST /api/discovery/import` — import up to 100 normalized candidate records
-- `GET /api/suppliers?country=US`
-- `POST /api/suppliers`
+- `GET /api/integrations`
+- `GET /api/research/cj/products`
+- `GET /api/research/trends`
+- `GET /api/research/ebay/sold`
+- `GET /api/opportunities`
+- `POST /api/discovery/import`
+- `GET|POST /api/suppliers`
 - `PATCH /api/suppliers/:id/verification`
+- `PATCH /api/opportunities/:id/supplier` — links a manually reviewed supplier.
+- `PATCH /api/opportunities/:id/status` — manual approval/rejection; `LISTED` cannot be assigned manually.
+- `GET|PATCH /api/autopilot`
+- `POST /api/autopilot/run`
+- `POST /api/opportunities/:id/publish/shopify` — creates a Shopify DRAFT only when enabled and approved.
+- `GET /api/orders/shopify` — read-only order listing.
+- `POST /api/profit/calculate`
 
+## Configuring the research loop
 
-## Important safety defaults
+The autopilot schedule and target-market configuration are stored in the `AppSetting` table. The scheduler is re-created on API startup. Target markets are intentionally empty by default because fees and shipping vary by seller account and region.
 
-- No autonomous purchasing in this starter.
-- No automatic publishing to marketplaces.
-- Product opportunities are research records, not verified investment advice.
-- Discovery import currently accepts normalized records; marketplace/supplier feed connectors are the next integration step.
-- Supplier verification is a manual review flag, not independent proof of supplier legitimacy.
-- Profit estimates are only as accurate as the fees, shipping, tax, returns and currency data supplied.
-- Add human approval, per-order spend caps, idempotency and audit logs before enabling financial actions.
+Use `PATCH /api/autopilot` with an admin key and a `targetMarkets` array. Each entry must include:
+- `country`, `currency`, `marketplace` (`EBAY` only), and `soldMarketplace` (`EBAY_US` or `EBAY_GB`);
+- `platformFeePercent`, `paymentFeePercent`, `paymentFixedFee`;
+- `shippingEstimate`, `taxAndDutyPercent`;
+- `feeSource` (reference URL or description) and `feesReviewedAt` (ISO timestamp).
 
-## Agent orchestration (new)
+The current sold-comps connector supports only:
+- US / USD / `EBAY_US`
+- GB / GBP / `EBAY_GB`
 
-The first product-research workflow runs three independent evidence connectors in parallel: CJdropshipping supplier catalogue, Google Trends, and sold-price comps. Connector failures are isolated and recorded instead of stopping the whole workflow. A research run is persisted in `AgentRun`; optional AI assessment interprets only supplied evidence and is not allowed to invent metrics or authorize actions. Product opportunities are created only when a usable supplier price with explicit currency and sold-comps median are both available, and the supplier, sold-comps and target currencies/markets match. The current sold-comps adapter supports US and UK eBay only; other target markets can still be researched, but no local opportunity price is saved until a matching sold-data source and FX support are implemented. The current adapter normalizer supports common provider response shapes, so provider-specific payload mapping may need refinement against real account responses.
+The system does not automatically convert currencies or determine legal tax rates.
 
-Example request:
+## Production readiness checklist
 
-```json
-{
-  "keyword": "wireless earbuds",
-  "targetCountry": "US",
-  "currency": "USD",
-  "marketplace": "EBAY",
-  "soldMarketplace": "EBAY_US",
-  "maxProducts": 20
-}
-```
+Before production use:
+1. Configure a strong `API_ADMIN_KEY` and restrict API network access.
+2. Configure PostgreSQL backups, TLS, monitoring, log retention and secret rotation.
+3. Run `npm ci`, Prisma generation/migrations, API build and web build in CI.
+4. Validate each external provider against real account credentials and documented response payloads.
+5. Verify seller-specific fees, shipping, tax, duties and return reserves.
+6. Review supplier identity, contracts, stock, shipping promises and return terms independently.
+7. Test Shopify draft creation in a development store and verify the exact scopes/API version.
+8. Complete a full authentication/tenant-isolation system before offering this as multi-merchant SaaS.
+9. Build order webhooks, supplier ordering/payment, fulfillment, tracking, returns/refunds and reconciliation before enabling end-to-end autonomy.
 
-`currency` must match the currency returned by the selected sold-comps marketplace. The workflow does not convert currencies or calculate final landed profit automatically. It does not purchase, publish, or contact suppliers.
+## Verification status for this archive
 
-## Next build milestones
-
-1. Real product-data connectors and supplier catalog ingestion.
-2. Historical sold-price and demand evidence.
-3. Country / marketplace fee and landed-cost engines.
-4. Supplier verification and compliance workflows.
-5. Draft listings and store connectors.
-6. Order routing and fulfillment with approval controls.
-7. Authentication and tenant isolation.
-8. End-to-end integration tests.
-
-## Commerce research connectors (new)
-
-Optional server-side connectors are available for CJdropshipping product search, Google Trends via SerpApi, and eBay sold comps via Trawl. See `docs/commerce-connectors.md` for environment variables, endpoints, evidence caveats and provider documentation. `GET /api/integrations` reports credential configuration. A configured key is not proof of provider account health. No connector places orders or publishes listings.
+The source ZIP was structurally readable. A full `npm ci` attempt timed out in the build environment, and TypeScript compilation could not run because dependencies/type definitions were unavailable. Therefore this archive is a **hardening update, not a verified production build**. Do not deploy it as production-ready until the checklist and build checks pass.

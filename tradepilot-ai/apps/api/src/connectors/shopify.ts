@@ -2,6 +2,12 @@ import { OpportunityStatus } from "@prisma/client";
 import { prisma } from "../db/client.js";
 import { env } from "../config/env.js";
 
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (char) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  })[char] || char);
+}
+
 function assertShopifyConfig() {
   if (!env.shopifyStoreDomain || !env.shopifyAdminToken) {
     throw new Error("SHOPIFY_STORE_DOMAIN and SHOPIFY_ADMIN_TOKEN must be configured in .env");
@@ -41,9 +47,22 @@ async function shopifyGraphql<T>(query: string, variables?: Record<string, unkno
 }
 
 export async function publishOpportunityToShopify(opportunityId: string) {
-  const opp = await prisma.productOpportunity.findUnique({ where: { id: opportunityId } });
+  if (!env.shopifyDraftCreationEnabled) {
+    throw new Error("Shopify draft creation is disabled. Set SHOPIFY_DRAFT_CREATION_ENABLED=true only after reviewing the store and approval controls.");
+  }
+  const opp = await prisma.productOpportunity.findUnique({
+    where: { id: opportunityId },
+    include: { supplier: true }
+  });
   if (!opp) {
     throw new Error(`Opportunity not found: ${opportunityId}`);
+  }
+
+  if (opp.status !== OpportunityStatus.APPROVED) {
+    throw new Error("Opportunity must be manually approved before a Shopify draft can be created.");
+  }
+  if (!opp.supplierId || !opp.supplier || !opp.supplier.verified) {
+    throw new Error("A manually reviewed and verified supplier must be linked before Shopify publishing.");
   }
 
   const existingEvidence =
@@ -52,11 +71,7 @@ export async function publishOpportunityToShopify(opportunityId: string) {
       : {};
 
   if (existingEvidence.shopifyProductId) {
-    const updated = await prisma.productOpportunity.update({
-      where: { id: opp.id },
-      data: { status: OpportunityStatus.LISTED, marketplace: "SHOPIFY" }
-    });
-    return { opportunity: updated, shopifyProductId: existingEvidence.shopifyProductId, alreadyCreated: true };
+    return { opportunity: opp, shopifyProductId: existingEvidence.shopifyProductId, alreadyCreated: true };
   }
 
   const draft =
@@ -71,8 +86,8 @@ export async function publishOpportunityToShopify(opportunityId: string) {
 
   const descriptionHtml =
     typeof draft?.description === "string" && draft.description.trim()
-      ? `<p>${draft.description.trim()}</p>`
-      : `<p>${opp.title}</p>`;
+      ? `<p>${escapeHtml(draft.description.trim())}</p>`
+      : `<p>${escapeHtml(opp.title)}</p>`;
 
   const mutation = `
     mutation CreateProduct($product: ProductCreateInput!, $media: [CreateMediaInput!]) {
@@ -105,7 +120,7 @@ export async function publishOpportunityToShopify(opportunityId: string) {
       title,
       descriptionHtml,
       vendor: opp.sourceName || "TradePilot AI",
-      status: "ACTIVE"
+      status: "DRAFT"
     },
     media
   });
@@ -123,14 +138,15 @@ export async function publishOpportunityToShopify(opportunityId: string) {
   const updated = await prisma.productOpportunity.update({
     where: { id: opp.id },
     data: {
-      status: OpportunityStatus.LISTED,
+      // Keep status APPROVED: Shopify product remains a DRAFT pending in-store review.
+      status: OpportunityStatus.APPROVED,
       marketplace: "SHOPIFY",
       evidence: {
         ...existingEvidence,
         shopifyProductId: createdProduct.id,
         shopifyHandle: createdProduct.handle,
         shopifyStatus: createdProduct.status,
-        listedAt: new Date().toISOString()
+        shopifyDraftCreatedAt: new Date().toISOString()
       } as any
     }
   });

@@ -1,0 +1,20 @@
+TradePilot AI — Hardening Update
+Build status: source hardening update; NOT production-certified.
+
+Verified:
+- Source archive extracted successfully.
+- TypeScript/TSX syntax transpilation: 24 files, 0 syntax diagnostics.
+- Safety invariant checks: 11/11 passed.
+- Prisma schema and migration files are present.
+- No .env secrets or node_modules are included in this archive.
+
+Not verified:
+- npm ci (timed out in the build environment).
+- Full TypeScript semantic typecheck.
+- Prisma schema validation / client generation.
+- Database migrations against a live PostgreSQL database.
+- Frontend/API production builds.
+- Live CJdropshipping, SerpApi, Trawl, or Shopify account calls.
+- End-to-end purchasing, fulfillment, returns, or marketplace order flows (not implemented).
+
+Do not deploy as a production-certified autonomous commerce platform until the missing checks and modules are completed.

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  Activity, ArrowUpRight, Bell, Boxes, BrainCircuit, CheckCircle2,
+  Activity, ArrowUpRight, Bell, Boxes, BrainCircuit, CheckCircle2, Store,
   ChevronDown, CircleDollarSign, Command, Globe2, LayoutDashboard,
   PackageSearch, Play, RefreshCw, Search, Settings2, ShieldAlert,
   ShieldCheck, ShoppingBag, Sparkles, Truck, XCircle, Zap
@@ -82,6 +82,7 @@ type IntegrationInfo = Record<string, any>;
 const nav = [
   { label: "Overview", icon: LayoutDashboard },
   { label: "Product discovery", icon: PackageSearch },
+  { label: "Store builder", icon: Store },
   { label: "Market intelligence", icon: Globe2 },
   { label: "Arbitrage engine", icon: CircleDollarSign },
   { label: "Suppliers", icon: Truck },
@@ -116,6 +117,19 @@ export function App() {
   const [apiState, setApiState] = useState("Connecting");
   const [active, setActive] = useState("Overview");
   const [statusMessage, setStatusMessage] = useState("");
+
+  // AI Store Builder
+  const [storeName, setStoreName] = useState("Nova Living");
+  const [storeNiche, setStoreNiche] = useState("premium home organization and everyday living solutions");
+  const [storeAudience, setStoreAudience] = useState("busy urban professionals who value practical, well-designed products");
+  const [storeTemplate, setStoreTemplate] = useState("premium-problem-solver");
+  const [storeTone, setStoreTone] = useState("Premium and trustworthy");
+  const [storeBlueprint, setStoreBlueprint] = useState<any>(null);
+  const [storeBlueprintId, setStoreBlueprintId] = useState("");
+  const [storeBusy, setStoreBusy] = useState(false);
+  const [storePublishBusy, setStorePublishBusy] = useState(false);
+  const [storeError, setStoreError] = useState("");
+  const [storePublishResult, setStorePublishResult] = useState<any>(null);
 
   // Discovery & Research state
   const [keyword, setKeyword] = useState("");
@@ -175,6 +189,30 @@ export function App() {
   const [aiReply, setAiReply] = useState<any>(null);
   const [aiBusy, setAiBusy] = useState(false);
   const [aiError, setAiError] = useState("");
+
+  async function generateStoreBlueprint(event: React.FormEvent) {
+    event.preventDefault();
+    setStoreBusy(true); setStoreError(""); setStoreBlueprint(null); setStorePublishResult(null);
+    try {
+      const res = await fetch(`${API}/store-builder/blueprint`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ storeName, niche: storeNiche, audience: storeAudience, templateId: storeTemplate, brandTone: storeTone, country, currency }) });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Could not generate store blueprint");
+      setStoreBlueprint(data.blueprint); setStoreBlueprintId(data.id);
+      setStatusMessage(`Store blueprint generated using ${data.provider}. Review all content before publishing.`);
+    } catch (error) { setStoreError(error instanceof Error ? error.message : "Store blueprint generation failed"); }
+    finally { setStoreBusy(false); }
+  }
+
+  async function publishStorePages() {
+    if (!storeBlueprintId || !window.confirm("Publish the generated information pages to your connected Shopify store? This makes those pages public.")) return;
+    setStorePublishBusy(true); setStoreError("");
+    try {
+      const res = await fetch(`${API}/store-builder/blueprints/${storeBlueprintId}/publish-pages`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ confirmPublish: true }) });
+      const data = await res.json(); if (!res.ok) throw new Error(data.error || "Shopify page publishing failed");
+      setStorePublishResult(data);
+    } catch (error) { setStoreError(error instanceof Error ? error.message : "Shopify publishing failed"); }
+    finally { setStorePublishBusy(false); }
+  }
 
   async function refreshAll() {
     setApiState("Connecting");
@@ -607,6 +645,48 @@ export function App() {
               <Search size={16} /> Discover products
             </button>
           </section>
+
+          {active === "Store builder" && (
+            <>
+              <section className="research-panel">
+                <div className="eyebrow">AI STOREFRONT ARCHITECT</div>
+                <h3>Build a premium store around a real customer need.</h3>
+                <p>Choose a conversion-oriented design archetype. The agent creates your brand positioning, store structure, homepage copy, collection taxonomy, product-page framework, SEO plan and editable information pages.</p>
+                <form onSubmit={generateStoreBlueprint} className="research-form">
+                  <label>Store name<input value={storeName} onChange={e => setStoreName(e.target.value)} required minLength={2} maxLength={80} /></label>
+                  <label>Target niche<input value={storeNiche} onChange={e => setStoreNiche(e.target.value)} required minLength={3} maxLength={160} /></label>
+                  <label>Ideal customer<textarea value={storeAudience} onChange={e => setStoreAudience(e.target.value)} required minLength={5} maxLength={300} rows={2} /></label>
+                  <label>Store template<select value={storeTemplate} onChange={e => setStoreTemplate(e.target.value)}>
+                    <option value="premium-problem-solver">Premium Problem Solver</option><option value="beauty-wellness">Beauty & Wellness Authority</option><option value="pet-lifestyle">Pet Lifestyle Boutique</option><option value="home-living">Modern Home & Living</option><option value="outdoor-performance">Outdoor & Performance</option><option value="tech-accessories">Tech Accessories Studio</option>
+                  </select></label>
+                  <label>Brand tone<input value={storeTone} onChange={e => setStoreTone(e.target.value)} /></label>
+                  <button className="primary-button" type="submit" disabled={storeBusy}>{storeBusy ? "Designing storefront…" : "Generate store blueprint"} <Sparkles size={15} /></button>
+                </form>
+                {storeError && <p role="alert" className="error-text">{storeError}</p>}
+              </section>
+              {storeBlueprint && <>
+                <section className="research-panel">
+                  <div className="eyebrow">GENERATED BRAND STRATEGY</div><h2>{storeBlueprint.storeName}</h2><h3>{storeBlueprint.tagline}</h3>
+                  <p>{storeBlueprint.brandPositioning}</p><p><b>Ideal customer:</b> {storeBlueprint.targetCustomer}</p><p><b>Unique value:</b> {storeBlueprint.uniqueValue}</p>
+                  <h3>Navigation & collections</h3><p>{storeBlueprint.navigation?.join(" · ")}</p>
+                  <div className="agent-list">{storeBlueprint.collections?.map((item: any) => <div className="agent-row" key={item.title}><div className="agent-meta"><b>{item.title}</b><small>{item.description}</small></div></div>)}</div>
+                </section>
+                <section className="research-panel">
+                  <h3>Homepage structure and copy</h3>
+                  <div className="agent-list">{storeBlueprint.homepageSections?.map((item: any, index: number) => <div className="agent-row" key={`${item.heading}-${index}`}><div className="agent-meta"><b>{item.heading}</b><small>{item.copy}</small></div></div>)}</div>
+                  <h3>Design direction</h3><p><b>Palette:</b> {storeBlueprint.designSystem?.palette?.join(" · ")}</p><p><b>Typography:</b> {storeBlueprint.designSystem?.typography}</p><p><b>Imagery:</b> {storeBlueprint.designSystem?.imageDirection}</p>
+                </section>
+                <section className="research-panel">
+                  <h3>SEO and product-page framework</h3><p><b>SEO title:</b> {storeBlueprint.seo?.homeTitle}</p><p>{storeBlueprint.seo?.homeDescription}</p><p><b>Keyword clusters:</b> {storeBlueprint.seo?.keywordClusters?.join(" · ")}</p>
+                  <p><b>Product title formula:</b> {storeBlueprint.productPage?.titleFormula}</p><h3>Launch checklist</h3><ol>{storeBlueprint.launchChecklist?.map((item: string, index: number) => <li key={index}>{item}</li>)}</ol>
+                  <h3>Information pages prepared</h3><p>{storeBlueprint.pages?.map((page: any) => page.title).join(" · ")}</p>
+                  <p><b>Important:</b> Verify all policy placeholders, delivery terms, returns, tax, contact details and legal requirements before publishing.</p>
+                  <button className="primary-button" onClick={publishStorePages} disabled={storePublishBusy}>{storePublishBusy ? "Publishing pages…" : "Publish information pages to Shopify"} <ArrowUpRight size={15} /></button>
+                  {storePublishResult && <div className="research-result"><b>{storePublishResult.created?.length || 0} pages published</b><p>{storePublishResult.failed?.length || 0} failed. {storePublishResult.note}</p>{storePublishResult.failed?.map((f: any) => <p key={f.title}>{f.title}: {f.error}</p>)}</div>}
+                </section>
+              </>}
+            </>
+          )}
 
           {active === "Overview" && (
             <>

@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { generateWithFallback, providerStatus } from "../ai-gateway/index.js";
 import { agents } from "../agents/registry.js";
@@ -14,6 +15,14 @@ import { getAgentRuns, runProductResearch } from "../orchestration/product-resea
 import { OpportunityStatus } from "@prisma/client";
 import { getShopifyOrders, publishOpportunityToShopify } from "../connectors/shopify.js";
 import { prisma } from "../db/client.js";
+import { env } from "../config/env.js";
+import { publishOpportunityToWooCommerce, wooListOrders } from "../connectors/woocommerce.js";
+import {
+  getFulfillmentState,
+  listFulfillments,
+  releaseFulfillment,
+  runFulfillmentCycle
+} from "../orchestration/fulfillment.js";
 import {
   configureAutopilot,
   getAutopilotState,
@@ -22,6 +31,16 @@ import {
 
 
 export const router = Router();
+
+// Optional protection for anything that changes state or can spend money. When API_ADMIN_TOKEN is
+// set, every non-GET request must send "Authorization: Bearer <token>".
+router.use((req, res, next) => {
+  if (!env.apiAdminToken || req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") return next();
+  const supplied = Buffer.from((req.get("authorization") || "").replace(/^Bearer\s+/i, ""));
+  const expected = Buffer.from(env.apiAdminToken);
+  if (supplied.length === expected.length && timingSafeEqual(supplied, expected)) return next();
+  res.status(401).json({ error: "Unauthorized" });
+});
 
 router.get("/health", (_req, res) => res.json({ status: "ok", service: "tradepilot-api", timestamp: new Date().toISOString() }));
 router.get("/ai/providers", (_req, res) => res.json({ providers: providerStatus() }));
@@ -190,6 +209,55 @@ router.post("/opportunities/:id/publish/shopify", async (req, res, next) => {
   try {
     const result = await publishOpportunityToShopify(req.params.id);
     res.status(201).json(result);
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post("/opportunities/:id/publish/woocommerce", async (req, res, next) => {
+  try {
+    const body = z.object({ status: z.enum(["publish", "draft"]).optional() }).parse(req.body ?? {});
+    const result = await publishOpportunityToWooCommerce(req.params.id, { status: body.status });
+    res.status(201).json(result);
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.get("/orders/woocommerce", async (req, res, next) => {
+  try {
+    const limit = req.query.limit ? Number(req.query.limit) : 25;
+    const status = typeof req.query.status === "string" ? req.query.status : undefined;
+    const orders = await wooListOrders({ status, perPage: Number.isInteger(limit) ? limit : 25 });
+    res.json({ items: orders, count: orders.length });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.get("/fulfillment", async (req, res, next) => {
+  try {
+    const limit = req.query.limit ? Number(req.query.limit) : 50;
+    const items = await listFulfillments(Number.isInteger(limit) ? limit : 50);
+    res.json({ state: getFulfillmentState(), items, count: items.length });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post("/fulfillment/run", async (_req, res, next) => {
+  try {
+    res.status(201).json(await runFulfillmentCycle());
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post("/fulfillment/:wooOrderId/release", async (req, res, next) => {
+  try {
+    const wooOrderId = z.coerce.number().int().positive().parse(req.params.wooOrderId);
+    const body = z.object({ confirmNoCjOrderExists: z.boolean().optional() }).parse(req.body ?? {});
+    res.json(await releaseFulfillment(wooOrderId, body.confirmNoCjOrderExists === true));
   } catch (error) {
     next(error);
   }

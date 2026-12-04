@@ -10,7 +10,8 @@
     "dev": "concurrently \"npm run dev -w @tradepilot/api\" \"npm run dev -w @tradepilot/web\"",
     "build": "npm run build -w @tradepilot/api && npm run build -w @tradepilot/web",
     "db:generate": "npm run db:generate -w @tradepilot/api",
-    "db:migrate": "npm run db:migrate -w @tradepilot/api"
+    "db:migrate": "npm run db:migrate -w @tradepilot/api",
+    "db:deploy": "npm run db:deploy -w @tradepilot/api"
   },
   "devDependencies": {
     "concurrently": "^9.1.2",

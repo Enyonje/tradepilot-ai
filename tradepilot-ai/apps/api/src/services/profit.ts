@@ -86,8 +86,9 @@ export function calculateProfit(input: ProfitInput): ProfitCalculationResult {
     taxAndDutyCents;
 
   const netProfitCents = salePriceCents - totalCostsCents;
+  // ROI uses total cash invested, not supplier cost alone.
   const roiPercent =
-    supplierCostCents > 0 ? roundRate((netProfitCents / supplierCostCents) * 100) : null;
+    totalCostsCents > 0 ? roundRate((netProfitCents / totalCostsCents) * 100) : null;
   const marginPercent = roundRate((netProfitCents / salePriceCents) * 100);
   const currency = (input.currency?.trim() || "USD").toUpperCase();
 
