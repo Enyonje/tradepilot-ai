@@ -168,7 +168,9 @@ async function generateListingDraft(product: {
     }
 }
 
-async function publishApprovedToConnectedMarketplace() {
+type PublishResult = { published: number; skipped: number; rejected?: number; errors: string[]; enabled?: boolean; note?: string };
+
+async function publishApprovedToConnectedMarketplace(): Promise<PublishResult> {
     const ebay = await ebayConnectorStatus();
     if (ebay.listingReady) {
         const items = await prisma.productOpportunity.findMany({ where: { status: OpportunityStatus.APPROVED, marketplace: "EBAY" }, orderBy: { createdAt: "asc" }, take: env.autoPublishMaxPerDay });
@@ -439,7 +441,7 @@ export async function runAutonomousCycle(overrideKeywords?: string[]) {
         }
 
         // Listing step: approved CJ products that still pass the gates at real variant cost go live.
-        let publishing: Awaited<ReturnType<typeof autoPublishApproved>> | null = null;
+        let publishing: PublishResult | null = null;
         try {
             publishing = await publishApprovedToConnectedMarketplace();
             for (const message of publishing.errors) errors.push({ keyword: "(auto-publish)", error: message });
